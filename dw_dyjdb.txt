@@ -1,0 +1,417 @@
+/*
+================================================================================
+ DATA WAREHOUSE - dw_dyjdb
+ Esquema estrella construido a partir de la base de datos transaccional dyjdb
+ (sistema contable/fiscal)
+
+ Ejecutar con:
+   mysql -u root -p < dw_dyjdb.sql
+
+ Requisitos: la base de datos `dyjdb` ya debe existir y tener datos
+ (ver pasos previos de importación).
+================================================================================
+*/
+
+SET FOREIGN_KEY_CHECKS = 0;
+SET UNIQUE_CHECKS = 0;
+SET SQL_MODE = '';
+
+-- ============================================================
+-- 0. CREACIÓN DE LA BASE DE DATOS DEL DW
+-- ============================================================
+CREATE DATABASE IF NOT EXISTS `dw_dyjdb` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE `dw_dyjdb`;
+
+-- ============================================================
+-- 1. DIMENSIONES (estructura)
+-- ============================================================
+
+DROP TABLE IF EXISTS `dim_tiempo`;
+CREATE TABLE `dim_tiempo` (
+  `idtiempo`      INT NOT NULL AUTO_INCREMENT,
+  `fecha`         DATE NOT NULL,
+  `anio`          SMALLINT NOT NULL,
+  `mes`           TINYINT NOT NULL,
+  `nombre_mes`    VARCHAR(20) NOT NULL,
+  `trimestre`     TINYINT NOT NULL,
+  `dia`           TINYINT NOT NULL,
+  `dia_semana`    TINYINT NOT NULL COMMENT '1=Lunes .. 7=Domingo',
+  `nombre_dia`    VARCHAR(15) NOT NULL,
+  `es_fin_de_mes` TINYINT(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`idtiempo`),
+  UNIQUE KEY `uk_fecha` (`fecha`),
+  KEY `idx_anio_mes` (`anio`, `mes`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DROP TABLE IF EXISTS `dim_empresa`;
+CREATE TABLE `dim_empresa` (
+  `idempresa_dw`   INT NOT NULL AUTO_INCREMENT,
+  `idempresa_src`  INT NOT NULL COMMENT 'idempresa original en dyjdb',
+  `razonSocial`    VARCHAR(200) NOT NULL,
+  `nit`            BIGINT NOT NULL,
+  `mesCierre`      VARCHAR(45),
+  `estado`         INT,
+  PRIMARY KEY (`idempresa_dw`),
+  UNIQUE KEY `uk_empresa_src` (`idempresa_src`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DROP TABLE IF EXISTS `dim_puntoventa`;
+CREATE TABLE `dim_puntoventa` (
+  `idpuntoventa_dw`  INT NOT NULL AUTO_INCREMENT,
+  `idpuntoventa_src` INT NOT NULL,
+  `idempresa_dw`     INT,
+  `nombre`           VARCHAR(55),
+  `num_sucursal`     INT,
+  `direccion_suc`    VARCHAR(45),
+  PRIMARY KEY (`idpuntoventa_dw`),
+  UNIQUE KEY `uk_pv_src` (`idpuntoventa_src`),
+  KEY `idx_empresa` (`idempresa_dw`),
+  CONSTRAINT `fk_dpv_empresa` FOREIGN KEY (`idempresa_dw`) REFERENCES `dim_empresa` (`idempresa_dw`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DROP TABLE IF EXISTS `dim_tercero`;
+CREATE TABLE `dim_tercero` (
+  `idtercero_dw`   INT NOT NULL AUTO_INCREMENT,
+  `idtercero_src`  INT NOT NULL COMMENT 'id original en tabla nit',
+  `nit`            VARCHAR(20),
+  `razonSocial`    VARCHAR(300),
+  PRIMARY KEY (`idtercero_dw`),
+  UNIQUE KEY `uk_tercero_src` (`idtercero_src`),
+  KEY `idx_nit` (`nit`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DROP TABLE IF EXISTS `dim_cuenta`;
+CREATE TABLE `dim_cuenta` (
+  `idcuenta_dw`   INT NOT NULL AUTO_INCREMENT,
+  `idcuenta_src`  INT NOT NULL,
+  `nombre`        VARCHAR(60),
+  `cod`           VARCHAR(30),
+  `tipo`          VARCHAR(2),
+  `nivel`         INT,
+  PRIMARY KEY (`idcuenta_dw`),
+  UNIQUE KEY `uk_cuenta_src` (`idcuenta_src`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DROP TABLE IF EXISTS `dim_tipofactura`;
+CREATE TABLE `dim_tipofactura` (
+  `idtipofactura_dw`  INT NOT NULL AUTO_INCREMENT,
+  `idtipofactura_src` INT NOT NULL,
+  `nombre`            VARCHAR(100),
+  `abr`               VARCHAR(3),
+  PRIMARY KEY (`idtipofactura_dw`),
+  UNIQUE KEY `uk_tipofactura_src` (`idtipofactura_src`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DROP TABLE IF EXISTS `dim_responsable`;
+CREATE TABLE `dim_responsable` (
+  `idresponsable_dw`  INT NOT NULL AUTO_INCREMENT,
+  `idresponsable_src` INT NOT NULL,
+  `tipoResponsable`   VARCHAR(45),
+  `nombre_completo`   VARCHAR(200),
+  PRIMARY KEY (`idresponsable_dw`),
+  UNIQUE KEY `uk_responsable_src` (`idresponsable_src`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================
+-- 2. TABLAS DE HECHOS (estructura)
+-- ============================================================
+
+DROP TABLE IF EXISTS `fact_ventas`;
+CREATE TABLE `fact_ventas` (
+  `idfact_venta`     BIGINT NOT NULL AUTO_INCREMENT,
+  `idventa_src`       BIGINT NOT NULL COMMENT 'idventa original en ventaestandar',
+  `idtiempo`          INT,
+  `idempresa_dw`      INT,
+  `idpuntoventa_dw`   INT,
+  `idtercero_dw`      INT,
+  `idcuenta_dw`       INT,
+  `idtipofactura_dw`  INT,
+  `idresponsable_dw`  INT,
+  `numFact`           BIGINT,
+  `numAut`            VARCHAR(64),
+  `importeTotal`      DECIMAL(18,5),
+  `subtotal`          DECIMAL(18,5),
+  `descuento`         DECIMAL(18,5),
+  `debitofiscal`      DECIMAL(18,5),
+  `importedebito`     DECIMAL(18,5),
+  `mes`               INT,
+  `anio`              INT,
+  `estado`            INT,
+  PRIMARY KEY (`idfact_venta`),
+  KEY `idx_tiempo` (`idtiempo`),
+  KEY `idx_empresa` (`idempresa_dw`),
+  KEY `idx_puntoventa` (`idpuntoventa_dw`),
+  KEY `idx_tercero` (`idtercero_dw`),
+  KEY `idx_cuenta` (`idcuenta_dw`),
+  KEY `idx_venta_src` (`idventa_src`),
+  CONSTRAINT `fk_fv_tiempo` FOREIGN KEY (`idtiempo`) REFERENCES `dim_tiempo` (`idtiempo`),
+  CONSTRAINT `fk_fv_empresa` FOREIGN KEY (`idempresa_dw`) REFERENCES `dim_empresa` (`idempresa_dw`),
+  CONSTRAINT `fk_fv_puntoventa` FOREIGN KEY (`idpuntoventa_dw`) REFERENCES `dim_puntoventa` (`idpuntoventa_dw`),
+  CONSTRAINT `fk_fv_tercero` FOREIGN KEY (`idtercero_dw`) REFERENCES `dim_tercero` (`idtercero_dw`),
+  CONSTRAINT `fk_fv_cuenta` FOREIGN KEY (`idcuenta_dw`) REFERENCES `dim_cuenta` (`idcuenta_dw`),
+  CONSTRAINT `fk_fv_tipofactura` FOREIGN KEY (`idtipofactura_dw`) REFERENCES `dim_tipofactura` (`idtipofactura_dw`),
+  CONSTRAINT `fk_fv_responsable` FOREIGN KEY (`idresponsable_dw`) REFERENCES `dim_responsable` (`idresponsable_dw`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DROP TABLE IF EXISTS `fact_compras`;
+CREATE TABLE `fact_compras` (
+  `idfact_compra`     BIGINT NOT NULL AUTO_INCREMENT,
+  `idcompra_src`      INT NOT NULL COMMENT 'idcompra original en compraestandar',
+  `idtiempo`          INT,
+  `idempresa_dw`      INT,
+  `idpuntoventa_dw`   INT,
+  `idtercero_nit`     VARCHAR(20) COMMENT 'nit proveedor (no siempre existe en tabla nit)',
+  `razonSocialProv`   VARCHAR(240),
+  `idcuenta_dw`       INT,
+  `idtipofactura_dw`  INT,
+  `idresponsable_dw`  INT,
+  `numfact`           BIGINT,
+  `numAut`            VARCHAR(100),
+  `importetotal`      DECIMAL(18,5),
+  `subtotal`          DECIMAL(18,5),
+  `descuentos`        DECIMAL(18,5),
+  `creditoFiscal`     DECIMAL(18,5),
+  `mes`               INT,
+  `anio`              INT,
+  `estado`            INT,
+  PRIMARY KEY (`idfact_compra`),
+  KEY `idx_tiempo` (`idtiempo`),
+  KEY `idx_empresa` (`idempresa_dw`),
+  KEY `idx_puntoventa` (`idpuntoventa_dw`),
+  KEY `idx_cuenta` (`idcuenta_dw`),
+  KEY `idx_compra_src` (`idcompra_src`),
+  CONSTRAINT `fk_fc_tiempo` FOREIGN KEY (`idtiempo`) REFERENCES `dim_tiempo` (`idtiempo`),
+  CONSTRAINT `fk_fc_empresa` FOREIGN KEY (`idempresa_dw`) REFERENCES `dim_empresa` (`idempresa_dw`),
+  CONSTRAINT `fk_fc_puntoventa` FOREIGN KEY (`idpuntoventa_dw`) REFERENCES `dim_puntoventa` (`idpuntoventa_dw`),
+  CONSTRAINT `fk_fc_cuenta` FOREIGN KEY (`idcuenta_dw`) REFERENCES `dim_cuenta` (`idcuenta_dw`),
+  CONSTRAINT `fk_fc_tipofactura` FOREIGN KEY (`idtipofactura_dw`) REFERENCES `dim_tipofactura` (`idtipofactura_dw`),
+  CONSTRAINT `fk_fc_responsable` FOREIGN KEY (`idresponsable_dw`) REFERENCES `dim_responsable` (`idresponsable_dw`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+DROP TABLE IF EXISTS `fact_ventaestaciones`;
+CREATE TABLE `fact_ventaestaciones` (
+  `idfact_ve`        BIGINT NOT NULL AUTO_INCREMENT,
+  `idventa_src`      INT NOT NULL,
+  `idtiempo`         INT,
+  `idpuntoventa_dw`  INT,
+  `idcuenta_dw`      INT,
+  `idtipofactura_dw` INT,
+  `numFact`          BIGINT,
+  `importeTotal`     DECIMAL(18,5),
+  `descuento`        DECIMAL(18,5),
+  `debitofiscal`     DECIMAL(18,5),
+  `placa`            VARCHAR(20),
+  `pais`             VARCHAR(30),
+  `mes`              VARCHAR(45),
+  `anio`             INT,
+  `estado`           INT,
+  PRIMARY KEY (`idfact_ve`),
+  KEY `idx_tiempo` (`idtiempo`),
+  KEY `idx_puntoventa` (`idpuntoventa_dw`),
+  CONSTRAINT `fk_fve_tiempo` FOREIGN KEY (`idtiempo`) REFERENCES `dim_tiempo` (`idtiempo`),
+  CONSTRAINT `fk_fve_puntoventa` FOREIGN KEY (`idpuntoventa_dw`) REFERENCES `dim_puntoventa` (`idpuntoventa_dw`),
+  CONSTRAINT `fk_fve_cuenta` FOREIGN KEY (`idcuenta_dw`) REFERENCES `dim_cuenta` (`idcuenta_dw`),
+  CONSTRAINT `fk_fve_tipofactura` FOREIGN KEY (`idtipofactura_dw`) REFERENCES `dim_tipofactura` (`idtipofactura_dw`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+SET FOREIGN_KEY_CHECKS = 1;
+
+/*
+================================================================================
+ 3. POBLACIÓN DE DIMENSIONES (ETL) - se llena directo desde dyjdb
+================================================================================
+*/
+
+-- --- dim_tiempo: generamos el calendario cubriendo el rango real de fechas ---
+DROP PROCEDURE IF EXISTS `sp_poblar_dim_tiempo`;
+DELIMITER $$
+CREATE PROCEDURE `sp_poblar_dim_tiempo`()
+BEGIN
+  DECLARE v_fecha_min DATE;
+  DECLARE v_fecha_max DATE;
+
+  SELECT LEAST(
+           IFNULL((SELECT MIN(fechaCliente) FROM dyjdb.ventaestandar), '2015-01-01'),
+           IFNULL((SELECT MIN(fechaProv) FROM dyjdb.compraestandar), '2015-01-01')
+         ),
+         GREATEST(
+           IFNULL((SELECT MAX(fechaCliente) FROM dyjdb.ventaestandar), CURDATE()),
+           IFNULL((SELECT MAX(fechaProv) FROM dyjdb.compraestandar), CURDATE())
+         )
+    INTO v_fecha_min, v_fecha_max;
+
+  -- margen de seguridad de 1 año hacia adelante
+  SET v_fecha_max = DATE_ADD(v_fecha_max, INTERVAL 1 YEAR);
+
+  WITH RECURSIVE calendario AS (
+    SELECT v_fecha_min AS fecha
+    UNION ALL
+    SELECT DATE_ADD(fecha, INTERVAL 1 DAY)
+    FROM calendario
+    WHERE fecha < v_fecha_max
+  )
+  INSERT INTO dim_tiempo (fecha, anio, mes, nombre_mes, trimestre, dia, dia_semana, nombre_dia, es_fin_de_mes)
+  SELECT
+    fecha,
+    YEAR(fecha),
+    MONTH(fecha),
+    ELT(MONTH(fecha), 'Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'),
+    QUARTER(fecha),
+    DAY(fecha),
+    WEEKDAY(fecha) + 1,
+    ELT(WEEKDAY(fecha) + 1, 'Lunes','Martes','Miercoles','Jueves','Viernes','Sabado','Domingo'),
+    (LAST_DAY(fecha) = fecha)
+  FROM calendario
+  OPTION (MAX_RECURSION_DEPTH = 20000);
+END$$
+DELIMITER ;
+
+-- MariaDB requiere activar recursion suficiente para varios años de fechas
+SET @@max_recursive_iterations = 20000;
+CALL sp_poblar_dim_tiempo();
+
+-- --- dim_empresa ---
+INSERT INTO dim_empresa (idempresa_src, razonSocial, nit, mesCierre, estado)
+SELECT idempresa, razonSocial, nit, mesCierre, estado
+FROM dyjdb.empresa;
+
+-- --- dim_puntoventa ---
+INSERT INTO dim_puntoventa (idpuntoventa_src, idempresa_dw, nombre, num_sucursal, direccion_suc)
+SELECT pv.idPuntoVenta, de.idempresa_dw, pv.nombre, pv.num_sucursall, pv.direccion_suc
+FROM dyjdb.puntoventa pv
+LEFT JOIN dim_empresa de ON de.idempresa_src = pv.idEmpresa;
+
+-- --- dim_tercero (clientes/proveedores) ---
+INSERT INTO dim_tercero (idtercero_src, nit, razonSocial)
+SELECT id, nit, razonsocial
+FROM dyjdb.nit;
+
+-- --- dim_cuenta ---
+INSERT INTO dim_cuenta (idcuenta_src, nombre, cod, tipo, nivel)
+SELECT idcuenta, nombre, cod, tipo, nivel
+FROM dyjdb.cuenta;
+
+-- --- dim_tipofactura ---
+INSERT INTO dim_tipofactura (idtipofactura_src, nombre, abr)
+SELECT idtipo, nombre, abr
+FROM dyjdb.tipofactura;
+
+-- --- dim_responsable ---
+INSERT INTO dim_responsable (idresponsable_src, tipoResponsable, nombre_completo)
+SELECT r.idresponsable, r.tipoResponsable, p.fullname
+FROM dyjdb.responsable r
+LEFT JOIN dyjdb.persona p ON p.idpersona = r.idPersona;
+
+/*
+================================================================================
+ 4. POBLACIÓN DE HECHOS (ETL) - las tablas grandes
+   Nota: esto puede tardar varios minutos por el volumen (millones de filas)
+================================================================================
+*/
+
+-- --- fact_ventas (desde ventaestandar, ~2.17M filas) ---
+INSERT INTO fact_ventas (
+  idventa_src, idtiempo, idempresa_dw, idpuntoventa_dw, idtercero_dw,
+  idcuenta_dw, idtipofactura_dw, idresponsable_dw,
+  numFact, numAut, importeTotal, subtotal, descuento, debitofiscal, importedebito,
+  mes, anio, estado
+)
+SELECT
+  v.idventa,
+  dt.idtiempo,
+  dpv.idempresa_dw,
+  dpv.idpuntoventa_dw,
+  dter.idtercero_dw,
+  dc.idcuenta_dw,
+  dtf.idtipofactura_dw,
+  dr.idresponsable_dw,
+  v.numFact,
+  v.numAut,
+  v.importeTotal,
+  v.subtotal,
+  v.descuento,
+  v.debitofiscal,
+  v.importedebito,
+  v.mes,
+  v.ano,
+  v.estado
+FROM dyjdb.ventaestandar v
+LEFT JOIN dim_tiempo      dt   ON dt.fecha = v.fechaCliente
+LEFT JOIN dim_puntoventa  dpv  ON dpv.idpuntoventa_src = v.idpuntoVenta
+LEFT JOIN dim_tercero     dter ON dter.idtercero_src = v.idrazonsocial
+LEFT JOIN dim_cuenta      dc   ON dc.idcuenta_src = v.idcuenta
+LEFT JOIN dim_tipofactura dtf  ON dtf.idtipofactura_src = v.tipoestado
+LEFT JOIN dim_responsable dr   ON dr.idresponsable_src = v.idresponsable;
+
+-- --- fact_compras (desde compraestandar, ~1.28M filas) ---
+INSERT INTO fact_compras (
+  idcompra_src, idtiempo, idempresa_dw, idpuntoventa_dw, idtercero_nit, razonSocialProv,
+  idcuenta_dw, idtipofactura_dw, idresponsable_dw,
+  numfact, numAut, importetotal, subtotal, descuentos, creditoFiscal,
+  mes, anio, estado
+)
+SELECT
+  c.idcompra,
+  dt.idtiempo,
+  dpv.idempresa_dw,
+  dpv.idpuntoventa_dw,
+  c.nitProv,
+  c.razonSocialProv,
+  dc.idcuenta_dw,
+  dtf.idtipofactura_dw,
+  dr.idresponsable_dw,
+  c.numfact,
+  c.numAut,
+  c.importetotal,
+  c.subtotal,
+  c.descuentos,
+  c.creditoFiscal,
+  c.Mes,
+  c.ano,
+  c.estado
+FROM dyjdb.compraestandar c
+LEFT JOIN dim_tiempo      dt   ON dt.fecha = c.fechaProv
+LEFT JOIN dim_puntoventa  dpv  ON dpv.idpuntoventa_src = c.idPuntoVenta
+LEFT JOIN dim_cuenta      dc   ON dc.idcuenta_src = c.idcuenta
+LEFT JOIN dim_tipofactura dtf  ON dtf.idtipofactura_src = c.tipo
+LEFT JOIN dim_responsable dr   ON dr.idresponsable_src = c.responsable;
+
+-- --- fact_ventaestaciones (~1.6M filas) ---
+INSERT INTO fact_ventaestaciones (
+  idventa_src, idtiempo, idpuntoventa_dw, idcuenta_dw, idtipofactura_dw,
+  numFact, importeTotal, descuento, debitofiscal, placa, pais, mes, anio, estado
+)
+SELECT
+  ve.idventa,
+  dt.idtiempo,
+  dpv.idpuntoventa_dw,
+  dc.idcuenta_dw,
+  dtf.idtipofactura_dw,
+  ve.numFact,
+  ve.importeTotal,
+  ve.descuento,
+  ve.debitofiscal,
+  ve.placa,
+  ve.pais,
+  ve.mes,
+  ve.ano,
+  ve.estado
+FROM dyjdb.ventaestaciones ve
+LEFT JOIN dim_tiempo      dt   ON dt.fecha = ve.fechaCliente
+LEFT JOIN dim_puntoventa  dpv  ON dpv.idpuntoventa_src = ve.idpuntoVenta
+LEFT JOIN dim_cuenta      dc   ON dc.idcuenta_src = ve.idcuenta
+LEFT JOIN dim_tipofactura dtf  ON dtf.idtipofactura_src = ve.tipoestado;
+
+-- ============================================================
+-- 5. VERIFICACIÓN RÁPIDA
+-- ============================================================
+SELECT 'dim_tiempo'          AS tabla, COUNT(*) AS filas FROM dim_tiempo
+UNION ALL SELECT 'dim_empresa', COUNT(*) FROM dim_empresa
+UNION ALL SELECT 'dim_puntoventa', COUNT(*) FROM dim_puntoventa
+UNION ALL SELECT 'dim_tercero', COUNT(*) FROM dim_tercero
+UNION ALL SELECT 'dim_cuenta', COUNT(*) FROM dim_cuenta
+UNION ALL SELECT 'dim_tipofactura', COUNT(*) FROM dim_tipofactura
+UNION ALL SELECT 'dim_responsable', COUNT(*) FROM dim_responsable
+UNION ALL SELECT 'fact_ventas', COUNT(*) FROM fact_ventas
+UNION ALL SELECT 'fact_compras', COUNT(*) FROM fact_compras
+UNION ALL SELECT 'fact_ventaestaciones', COUNT(*) FROM fact_ventaestaciones;
